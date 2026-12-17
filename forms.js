@@ -5,10 +5,14 @@
   - Submits in the background so the user stays on the page, then shows a success or error message.
   Customize the success message with a data-success attribute on the <form>;
   {field_name} placeholders are filled in from the submitted values.
-  Without JavaScript, the forms still post the normal way.
+  Without JavaScript, the form handler refuses the submission and asks the
+  visitor to turn JavaScript on (bots post without it).
 */
 (function () {
   var forms = document.querySelectorAll('form[data-ajax]');
+  // Sent with each submission as "_elapsed" (seconds on the page); the form
+  // handler treats a missing or very small value as a bot.
+  var loadedAt = Date.now();
 
   forms.forEach(function (form) {
     var btn = form.querySelector('button[type="submit"]');
@@ -58,6 +62,7 @@
       // Sent URL-encoded: Google Apps Script only reads fields sent this way.
       var body = new URLSearchParams(data);
       body.append('_ajax', '1');
+      body.append('_elapsed', String(Math.round((Date.now() - loadedAt) / 1000)));
       btn.disabled = true;
       btn.textContent = 'Sending…';
 
@@ -124,6 +129,7 @@
     var v = field.validity;
     if (v.valueMissing) return 'This field is required.';
     if (v.typeMismatch && field.type === 'email') return 'Please enter a valid email address, like jane@example.com.';
+    if (v.patternMismatch && field.name === 'zip') return 'Please enter your 5-digit ZIP code.';
     if (v.rangeUnderflow) return 'Please enter a number that is ' + field.min + ' or more.';
     if (v.stepMismatch || v.badInput) return 'Please enter a valid number.';
     return field.validationMessage;

@@ -54,6 +54,23 @@ var SITE_URL = 'https://bmlfirewise.org';
 // Longest value accepted for any one field, to keep out junk.
 var MAX_FIELD_LENGTH = 5000;
 
+// ── SPAM PROTECTION ──────────────────────────────────────────────────────────
+// Bots can post straight to this script's URL without ever loading the
+// website, so these checks have to live here, not only in the web page.
+// Anything stopped is written to the "Blocked" tab (no emails are sent), so
+// you can check now and then that no real neighbor was caught.
+
+// Every form asks for a ZIP code; only these are accepted.
+var ALLOWED_ZIPS = ['95945', '95949', '95959'];
+
+// forms.js sends "_elapsed": seconds between the page loading and Submit.
+// Submissions without it did not come from the website. Anything faster than
+// this is a bot: nobody fills in a form this quickly.
+var MIN_SECONDS_ON_PAGE = 3;
+
+// Tab where blocked submissions are recorded. Set to '' to keep no record.
+var BLOCKED_SHEET = 'Blocked';
+
 // One entry per website form. The key must match the hidden "_form" field in
 // the form's HTML. Columns are written in this order after a Timestamp column.
 var FORMS = {
@@ -124,17 +141,35 @@ var FORMS = {
 
 function doPost(e) {
   var p = (e && e.parameter) || {};
-  // forms.js sends _ajax=1; without it the visitor has JavaScript off and
-  // was sent here by a normal form post, so show them a page, not JSON.
+  // forms.js sends _ajax=1; without it the visitor has JavaScript off (or is
+  // a bot) and was sent here by a normal form post, so show a page, not JSON.
   var ajax = p._ajax === '1';
 
   try {
-    // Hidden "_gotcha" field: people never see it, spam bots fill it in.
-    // Pretend it worked so the bot moves on.
-    if (p._gotcha) return respond(ajax, true);
-
     var form = FORMS[p._form];
-    if (!form) return respond(ajax, false, 'Unknown form.');
+    if (!form) {
+      logBlocked(p, 'unknown form');
+      return respond(ajax, false, 'Unknown form.');
+    }
+
+    // Bot checks. The bot is told it worked, so it learns nothing and moves on.
+    var botReason = botCheck(p);
+    if (botReason) {
+      logBlocked(p, botReason);
+      if (!ajax) {
+        // A person with JavaScript turned off lands here: tell them why.
+        return respond(false, false, 'Our forms need JavaScript turned on. Please turn it on and try again, or contact a committee member.');
+      }
+      return respond(ajax, true);
+    }
+
+    // Neighbor check: a real (if unlikely) person gets a clear message.
+    var zip = String(p.zip || '').trim();
+    if (ALLOWED_ZIPS.indexOf(zip) === -1) {
+      logBlocked(p, 'ZIP not local');
+      return respond(ajax, false, 'These forms are for Banner Mountain Lookout neighbors (ZIP ' +
+        ALLOWED_ZIPS.join(', ') + '). If you live here and see this, please contact a committee member.');
+    }
 
     var data = {};
     var problems = [];
@@ -195,6 +230,43 @@ function setup() {
 }
 
 // ── HELPERS ──────────────────────────────────────────────────────────────────
+
+// Returns why a submission looks like a bot, or '' if it looks fine.
+function botCheck(p) {
+  // Hidden "_gotcha" field: people never see it, spam bots fill it in.
+  if (p._gotcha) return 'honeypot filled';
+  if (p._elapsed === undefined || p._elapsed === '') return 'not sent from the website';
+  if (!(Number(p._elapsed) >= MIN_SECONDS_ON_PAGE)) return 'submitted too fast (' + p._elapsed + ' s)';
+  var name = String(p.name || '').trim();
+  if (/^test\b/i.test(name)) return 'test name';
+  if (!/[a-z]/i.test(name)) return 'name has no letters';
+  var phone = String(p.phone || '').trim();
+  // A "+" country code other than +1 (e.g. +7…): not a neighbor.
+  if (/^\+(?!1)/.test(phone)) return 'non-US phone';
+  return '';
+}
+
+function logBlocked(p, reason) {
+  if (!BLOCKED_SHEET) return;
+  try {
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var sheet = ss.getSheetByName(BLOCKED_SHEET);
+    if (!sheet) {
+      sheet = ss.insertSheet(BLOCKED_SHEET);
+      sheet.getRange(1, 1, 1, 4).setValues([['Timestamp', 'Form', 'Reason', 'Submitted fields']]).setFontWeight('bold');
+      sheet.setFrozenRows(1);
+      sheet.getRange('A:A').setNumberFormat('yyyy-mm-dd h:mm am/pm');
+    }
+    var fields = {};
+    Object.keys(p).forEach(function (k) {
+      if (k !== '_ajax') fields[k] = String(p[k]).slice(0, 300);
+    });
+    sheet.appendRow([new Date(), safeText(String(p._form || '')), reason,
+      safeText(JSON.stringify(fields).slice(0, 2000))]);
+  } catch (err) {
+    console.error(err);
+  }
+}
 
 function getSheet(form) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();

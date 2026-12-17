@@ -69,6 +69,10 @@
         <input type="text" id="ap-address" name="parcel_address" required placeholder="1234 Banner Mountain Rd">
       </div>
       <div class="form-group">
+        <label for="ap-zip">ZIP Code</label>
+        <input type="text" id="ap-zip" name="zip" required inputmode="numeric" pattern="\d{5}" maxlength="5" autocomplete="postal-code" placeholder="95945">
+      </div>
+      <div class="form-group">
         <label for="ap-email">Email <span class="label-optional">(optional &mdash; if you'd like a reply)</span></label>
         <input type="email" id="ap-email" name="email" placeholder="jane@example.com">
       </div>
